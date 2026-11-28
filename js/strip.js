@@ -62,6 +62,7 @@
   /** @returns {Promise<{blob, name, method, verified, remaining}>} */
   MP.stripRecord = async function stripRecord(rec, opts) {
     opts = Object.assign({ keepIcc: true }, opts);
+    if (rec.isVideo) throw new Error('Cleaning videos is not supported yet. Export it again with location turned off, or use a video editor');
     const u8 = new Uint8Array(await rec.file.arrayBuffer());
     let blob, method;
     if (rec.realType === 'jpeg' && (rec.orientation || 1) === 1) {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com; connect-src 'self' https://nominatim.openstreetmap.org; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com; connect-src 'self' https://nominatim.openstreetmap.org; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>MetaPeek — See what your photos are hiding</title>
   <meta name="description" content="Private, in-browser photo metadata analyzer. Reveal EXIF, GPS and device data, spot edits and inconsistencies, map and timeline whole photo sets, and strip metadata before you share.">
@@ -31,12 +31,16 @@
         <span data-icon="upload" data-cls="big"></span>
         <div><strong>Drag photos or a whole folder here</strong></div>
         <div class="drop-actions">
-          <button class="btn primary" id="pickFiles" type="button"><span data-icon="image"></span>Select photos</button>
-          <button class="btn" id="pickFolder" type="button"><span data-icon="folder"></span>Select folder</button>
+          <button class="btn primary mobile-only" id="pickOriginal" type="button"><span data-icon="pin"></span>Upload original (keeps location)</button>
+          <button class="btn primary" id="pickFiles" type="button"><span data-icon="image"></span><span id="pickFilesLabel">Select photos</span></button>
+          <button class="btn desktop-only" id="pickFolder" type="button"><span data-icon="folder"></span>Select folder</button>
         </div>
-        <div class="hint">JPEG · PNG · HEIC · WebP · AVIF · TIFF · RAW (DNG, CR2, NEF, ARW) — or paste with Ctrl/⌘+V</div>
+        <div class="hint">JPEG · PNG · HEIC · WebP · AVIF · TIFF · RAW · MP4 · MOV video — or paste with Ctrl/⌘+V</div>
+        <div class="hint mobile-only mobile-tip" id="mobileTip"></div>
       </div>
-      <input type="file" id="fileInput" accept="image/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.arw,.orf,.rw2,.raf,.tif,.tiff" multiple class="hidden">
+      <input type="file" id="fileInput" accept="image/*,video/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.arw,.orf,.rw2,.raf,.tif,.tiff,.mp4,.mov,.m4v,.3gp" multiple class="hidden">
+      <!-- No "accept" filter on purpose: on phones this opens the file browser, which hands over the original file with GPS intact. -->
+      <input type="file" id="fileInputOriginal" multiple class="hidden">
       <input type="file" id="folderInput" webkitdirectory multiple class="hidden">
 
       <div class="features">
@@ -69,6 +73,7 @@
           </div>
         </div>
         <button class="btn sm primary" id="stripAllBtn" type="button" title="Download metadata-free copies of the photos currently shown"><span data-icon="eraser"></span><span class="hide-sm">Clean &amp; download</span></button>
+        <button class="btn sm hidden" id="shareShownBtn" type="button" title="Clean the photos currently shown and share them (WhatsApp, Messenger…)"><span data-icon="share"></span><span class="hide-sm">Clean &amp; share</span></button>
         <button class="btn sm icon ghost" id="themeBtn" type="button" title="Toggle dark mode" aria-label="Toggle dark mode"><span data-icon="moon"></span></button>
         <button class="btn sm ghost" id="clearBtn" type="button">Clear</button>
       </div>
@@ -87,6 +92,7 @@
       </nav>
 
       <section id="tab-photos" class="tabpanel">
+        <div class="stripped-banner hidden" id="strippedBanner"></div>
         <div class="toolbar" id="filters">
           <div class="field search"><span data-icon="search"></span><input id="q" type="search" placeholder="Search name, camera, software…" aria-label="Search"></div>
           <button class="chip active" data-f="all" type="button">All</button>
@@ -120,8 +126,10 @@
           <button class="chip active" id="conesBtn" type="button" title="Show which way each camera was facing">Camera view cones</button>
           <span class="sep"></span>
           <button class="btn sm" id="fitBtn" type="button">Fit to photos</button>
+          <button class="btn sm primary" id="replayBtn" type="button" title="Play the photos in time order along their route"><span data-icon="play"></span>Replay route</button>
           <span class="result-count" id="mapNote"></span>
         </div>
+        <div class="replay-bar hidden" id="replayBar"></div>
         <div id="map"></div>
         <div class="panel" id="tripsPanel" style="margin-top:16px"></div>
       </section>
@@ -138,6 +146,8 @@
         <button class="btn sm icon" id="mPrev" type="button" aria-label="Previous photo"><span data-icon="left"></span></button>
         <button class="btn sm icon" id="mNext" type="button" aria-label="Next photo"><span data-icon="right"></span></button>
         <div class="title"><b id="mTitle"></b><div class="pills" id="mPills"></div></div>
+        <button class="btn sm" id="mCompare" type="button" title="Compare this file with another"><span data-icon="compare"></span><span class="hide-sm">Compare</span></button>
+        <button class="btn sm hidden" id="mShare" type="button" title="Share a metadata-free copy"><span data-icon="share"></span><span class="hide-sm">Share clean</span></button>
         <button class="btn sm primary" id="mStrip" type="button"><span data-icon="eraser"></span><span class="hide-sm">Clean copy</span></button>
         <button class="btn sm icon" id="mClose" type="button" aria-label="Close"><span data-icon="x"></span></button>
       </div>
@@ -176,6 +186,30 @@
     </div>
   </dialog>
 
+  <dialog id="shareDlg" class="share-dlg" aria-labelledby="shareTitle">
+    <h3 id="shareTitle">Ready to share</h3>
+    <div class="muted" id="shareNote"></div>
+    <div class="row">
+      <button class="btn" id="shareCancel" type="button">Close</button>
+      <button class="btn" id="shareDownload" type="button"><span data-icon="download"></span>Download</button>
+      <button class="btn primary" id="shareGo" type="button"><span data-icon="share"></span>Share</button>
+    </div>
+  </dialog>
+
+  <dialog id="cmpDlg" class="cmp-dlg" aria-labelledby="cmpTitle">
+    <div class="cmp-head">
+      <h3 id="cmpTitle">Compare files</h3>
+      <label class="check"><input type="checkbox" id="cmpDiffOnly" checked> Only differences</label>
+      <button class="btn sm icon" id="cmpClose" type="button" aria-label="Close"><span data-icon="x"></span></button>
+    </div>
+    <div class="cmp-pick">
+      <select id="cmpA" aria-label="First file"></select>
+      <select id="cmpB" aria-label="Second file"></select>
+    </div>
+    <div class="cmp-summary" id="cmpSummary"></div>
+    <div class="cmp-table" id="cmpTable"></div>
+  </dialog>
+
   <dialog id="reportDlg">
     <form method="dialog" id="reportForm">
       <h3>Case report</h3>
@@ -196,6 +230,7 @@
   <script src="js/util.js"></script>
   <script src="js/forensics.js"></script>
   <script src="js/parse.js"></script>
+  <script src="js/video.js"></script>
   <script src="js/strip.js"></script>
   <script src="js/export.js"></script>
   <script src="js/geotag.js"></script>

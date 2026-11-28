@@ -24,7 +24,9 @@
     DUPLICATE:          { sev: 'info',  title: 'Identical file elsewhere in set', why: 'Another file has the same SHA-256 hash (byte-for-byte copy, possibly renamed).' },
     IMPOSSIBLE_TRAVEL:  { sev: 'alert', title: 'Impossible travel', why: 'This photo and the previous one (by capture time) are too far apart to travel between in the time recorded, faster than an airliner. A location or timestamp is likely wrong or edited.' },
     MANUAL_GPS:         { sev: 'info',  title: 'Location set manually', why: 'Coordinates were entered by hand (GPSProcessingMethod = MANUAL, or set in MetaPeek), not recorded by a GPS receiver.' },
-    UNDECODABLE:        { sev: 'info',  title: 'Browser cannot render pixels', why: 'Metadata was read, but this browser cannot decode the image (e.g. HEIC/RAW in Chrome).' }
+    UNDECODABLE:        { sev: 'info',  title: 'Browser cannot render pixels', why: 'Metadata was read, but this browser cannot decode the image (e.g. HEIC/RAW in Chrome).' },
+    GPS_STRIPPED:       { sev: 'info',  title: 'Location probably removed by your phone', why: 'This file came through the phone\'s photo picker, which removes GPS before the browser sees it. Re-upload it with “Upload original (keeps location)” to read the real location.' },
+    LIGHT_MISMATCH:     { sev: 'warn',  title: 'Lighting does not match the time and place', why: 'The camera exposure shows a scene as bright as daylight, but at this location and time the sun was well below the horizon. The time, the location, or the image itself may have been changed.' }
   };
   const SEV_RANK = { alert: 3, warn: 2, info: 1 };
   MP.SEV_RANK = SEV_RANK;
@@ -40,12 +42,14 @@
 
     // Extension vs content
     const fam = MP.extFamily(rec.ext);
+    const vid = (x) => x === 'mp4' || x === 'mov' || x === 'isobmff';
     if (fam && fam !== 'unknown' && rec.realType !== 'unknown' && fam !== rec.realType &&
-        !(fam === 'heic' && rec.realType === 'isobmff') && !(fam === 'tiff' && rec.realType === 'tiff')) {
+        !(fam === 'heic' && rec.realType === 'isobmff') && !(fam === 'tiff' && rec.realType === 'tiff') && !(vid(fam) && vid(rec.realType))) {
       flag(rec, 'EXT_MISMATCH', `.${rec.ext} file contains ${rec.realType.toUpperCase()} data`);
     }
 
     if (!rec.hasExif) flag(rec, 'NO_METADATA');
+    if (rec.likelyStripped) flag(rec, 'GPS_STRIPPED', MP.isIOS ? 'iPhone Photos picker' : MP.isAndroid ? 'Android photo picker' : 'phone photo picker');
     if (!rec.decodable) flag(rec, 'UNDECODABLE', rec.realType.toUpperCase());
 
     // Software / AI
@@ -82,6 +86,10 @@
     if (rec.gpsManual || /MANUAL/i.test(textOf(t.GPSProcessingMethod))) flag(rec, 'MANUAL_GPS', rec.gpsManual ? 'Set in this MetaPeek session' : 'GPSProcessingMethod: MANUAL');
     if (rec.hasGps && Math.abs(rec.lat) < 0.001 && Math.abs(rec.lon) < 0.001) flag(rec, 'NULL_ISLAND');
 
+    // Lighting vs sun: exposure value (EV100) says how bright the scene really was.
+    rec.lightCheck = MP.lightCheck(rec);
+    if (rec.lightCheck && rec.lightCheck.mismatch) flag(rec, 'LIGHT_MISMATCH', rec.lightCheck.text);
+
     // Embedded thumbnail geometry
     if (rec.embThumb && rec.width && rec.height && rec.decodable) {
       const a1 = rec.width / rec.height, a2 = rec.embThumb.width / rec.embThumb.height;
@@ -102,6 +110,22 @@
 
     rec.risk = scoreRisk(rec);
     sortFlags(rec);
+  };
+
+  /** Compare scene brightness (EV100) with the sun's elevation at the photo's time and place. */
+  MP.lightCheck = function (rec) {
+    if (rec.ev === null || rec.ev === undefined || !rec.hasGps || !rec.date || !MP.places) return null;
+    const u = MP.places.photoUtc(rec);
+    if (!u || u.how === 'unknown') return null;
+    const sun = MP.places.sun(u.t, rec.lat, rec.lon);
+    const slack = u.how === 'approx' ? 10 : 0; // timezone guessed from longitude: allow ±1 h of sun movement
+    const ev = Math.round(rec.ev * 10) / 10;
+    const flashFired = typeof rec.tags.Flash === 'number' && (rec.tags.Flash & 1);
+    const scene = ev >= 12 ? 'bright daylight' : ev >= 9 ? 'overcast / shade' : ev >= 5 ? 'indoor or dusk' : 'night or very dim';
+    let mismatch = false;
+    if (sun.elevation < -10 - slack && ev >= 11 && !flashFired) mismatch = true;
+    const text = `EV ${ev} (${scene}) · sun ${Math.round(sun.elevation)}° (${sun.phase.toLowerCase()})`;
+    return { ev, scene, sun, mismatch, text, how: u.how };
   };
 
   function sortFlags(rec) {

@@ -22,15 +22,19 @@
       if (/^(avif|avis)/.test(brand)) return 'avif';
       if (/^(heic|heix|hevc|hevx|mif1|msf1|heim|heis)/.test(brand)) return 'heic';
       if (/^crx/.test(brand)) return 'cr3';
+      if (/^qt/.test(brand)) return 'mov';
+      if (/^(isom|iso\d|mp4\d|mp41|mp42|avc1|M4V|M4A|3gp|3g2|dash|MSNV|XAVC)/i.test(brand)) return 'mp4';
       return 'isobmff';
     }
     if ((b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a) || (b[0] === 0x4d && b[1] === 0x4d && b[3] === 0x2a)) return 'tiff';
     if (ascii(0, 2) === 'BM') return 'bmp';
+    if (/^(moov|mdat|wide|free|skip)$/.test(ascii(4, 8))) return 'mov';
     return 'unknown';
   }
   const EXT_FAMILY = {
     jpg: 'jpeg', jpeg: 'jpeg', png: 'png', gif: 'gif', webp: 'webp', heic: 'heic', heif: 'heic', avif: 'avif',
-    tif: 'tiff', tiff: 'tiff', dng: 'tiff', cr2: 'tiff', nef: 'tiff', arw: 'tiff', orf: 'tiff', rw2: 'tiff', bmp: 'bmp', cr3: 'cr3', raf: 'unknown'
+    tif: 'tiff', tiff: 'tiff', dng: 'tiff', cr2: 'tiff', nef: 'tiff', arw: 'tiff', orf: 'tiff', rw2: 'tiff', bmp: 'bmp', cr3: 'cr3', raf: 'unknown',
+    mp4: 'mp4', m4v: 'mp4', '3gp': 'mp4', '3g2': 'mp4', mov: 'mov', qt: 'mov'
   };
   MP.extFamily = (ext) => EXT_FAMILY[ext] || null;
 
@@ -90,9 +94,22 @@
     return out;
   }
 
-  MP.parseFile = async function parseFile(file) {
-    const buf = await file.arrayBuffer();
-    const bytes = new Uint8Array(buf, 0, Math.min(64, buf.byteLength));
+  const HASH_VIDEO_MAX = 300 * 1024 * 1024; // hashing a huge video would need it all in memory
+
+  /** Exposure value at ISO 100 — how bright the scene was, independent of camera settings. */
+  function ev100(t) {
+    const N = t.FNumber, tt = t.ExposureTime, iso = t.ISO ?? t.PhotographicSensitivity;
+    if (![N, tt, iso].every((x) => typeof x === 'number' && x > 0)) return null;
+    return Math.log2((N * N) / tt) - Math.log2(iso / 100);
+  }
+
+  /** opts.source: 'gallery' (phone photo picker, may strip GPS) | 'original' | undefined */
+  MP.parseFile = async function parseFile(file, opts) {
+    opts = opts || {};
+    const isVideo = MP.isVideoFile ? MP.isVideoFile(file) : false;
+    const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+    const buf = !isVideo || file.size <= HASH_VIDEO_MAX ? await file.arrayBuffer() : null;
+    const bytes = head;
     const ext = (file.name.match(/\.([^.]+)$/) || [, ''])[1].toLowerCase();
 
     const rec = {
@@ -100,18 +117,22 @@
       realType: sniff(bytes), lastModified: file.lastModified ? new Date(file.lastModified) : null,
       path: file.webkitRelativePath || file._relPath || '',
       sha256: null, segs: {}, tags: {}, hasExif: false, flags: [], risk: null,
-      thumbUrl: null, width: null, height: null, decodable: true, embThumb: null
+      thumbUrl: null, width: null, height: null, decodable: true, embThumb: null,
+      isVideo, source: opts.source || '', duration: null, codec: null, ev: null
     };
 
+    let vmeta = null;
     const [hash, segs] = await Promise.all([
-      MP.sha256(buf).catch(() => null),
-      exifr.parse(buf, EXIFR_OPTS).catch((e) => { console.warn('[MetaPeek] exifr', file.name, e); return null; })
+      buf ? MP.sha256(buf).catch(() => null) : Promise.resolve(null),
+      isVideo
+        ? MP.videoMeta(file).then((v) => { vmeta = v; return v ? v.segs : null; }).catch((e) => { console.warn('[MetaPeek] video', file.name, e); return null; })
+        : exifr.parse(buf, EXIFR_OPTS).catch((e) => { console.warn('[MetaPeek] exifr', file.name, e); return null; })
     ]);
     rec.sha256 = hash;
     rec.segs = segs || {};
 
     // Flat view (later segments don't overwrite earlier, more specific ones)
-    const order = ['ifd0', 'exif', 'gps', 'interop', 'iptc', 'xmp', 'icc', 'jfif', 'ihdr', 'ifd1'];
+    const order = ['ifd0', 'exif', 'gps', 'interop', 'iptc', 'xmp', 'icc', 'jfif', 'ihdr', 'ifd1', 'quicktime'];
     const flat = {};
     for (const k of order) {
       const seg = rec.segs[k];
@@ -119,7 +140,7 @@
     }
     for (const [k, v] of Object.entries(rec.segs)) if (!order.includes(k) && (typeof v !== 'object' || v instanceof Date)) flat[k] = v;
     rec.tags = flat;
-    rec.hasExif = !!(rec.segs.ifd0 || rec.segs.exif || rec.segs.gps);
+    rec.hasExif = !!(rec.segs.ifd0 || rec.segs.exif || rec.segs.gps || (isVideo && vmeta && (vmeta.createdUtc || vmeta.localDate)));
 
     // Core fields
     const t = flat;
@@ -148,6 +169,29 @@
     rec.dateSource = toDate(se.DateTimeOriginal) ? 'DateTimeOriginal' : toDate(se.CreateDate) ? 'CreateDate' : toDate(t.DateCreated) ? 'XMP/IPTC DateCreated' : toDate(s0.ModifyDate) ? 'ModifyDate' : null;
     rec.modifyDate = toDate(s0.ModifyDate) || toDate(t.ModifyDate);
     rec.offsetMin = parseOffset(se.OffsetTimeOriginal || se.OffsetTime);
+    rec.ev = ev100(t);
+
+    if (isVideo && vmeta) {
+      const local = MP.parseLocalStamp(vmeta.localDate);
+      if (local && local.offsetMin !== null) {
+        rec.date = local.date; rec.offsetMin = local.offsetMin; rec.dateSource = 'Video creation date (with timezone)';
+      } else if (vmeta.createdUtc) {
+        // UTC container time, shown in this browser's timezone
+        rec.date = vmeta.createdUtc; rec.offsetMin = -vmeta.createdUtc.getTimezoneOffset(); rec.dateSource = 'Video creation time (UTC, shown in your timezone)';
+      } else if (local) { rec.date = local.date; rec.dateSource = 'Video creation date'; }
+      rec.duration = vmeta.duration; rec.codec = vmeta.codec;
+      if (vmeta.width) { rec.width = vmeta.width; rec.height = vmeta.height; }
+    }
+
+    if (isVideo) {
+      try {
+        const th = await MP.videoThumb(file, THUMB_MAX);
+        rec.thumbUrl = th.url; rec.width = rec.width || th.width; rec.height = rec.height || th.height;
+        if (!rec.duration && th.duration) rec.duration = th.duration;
+      } catch { rec.decodable = false; }
+      finishRecord(rec);
+      return rec;
+    }
 
     // Pixels: real decode for thumb & dimensions; fall back to embedded EXIF thumbnail.
     try {
@@ -168,9 +212,15 @@
     } catch { /* no embedded thumbnail */ }
     if (!rec.width) { rec.width = t.ExifImageWidth || t.ImageWidth || null; rec.height = t.ExifImageHeight || t.ImageHeight || null; }
 
-    MP.analyze(rec);
+    finishRecord(rec);
     return rec;
   };
+
+  function finishRecord(rec) {
+    // Phone photo pickers (Android Photo Picker, iOS Photos) hand the browser a copy with GPS removed.
+    rec.likelyStripped = !rec.hasGps && !rec.isVideo && rec.source === 'gallery' && !!MP.isMobile;
+    MP.analyze(rec);
+  }
 
   MP.disposeRecord = function (r) {
     if (r.thumbUrl) URL.revokeObjectURL(r.thumbUrl);

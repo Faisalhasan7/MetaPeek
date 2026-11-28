@@ -3,7 +3,7 @@
   'use strict';
   const MP = window.MP;
   const { el, icon, clear, $, $$ } = MP;
-  MP.VERSION = '2.2.0';
+  MP.VERSION = '2.3.0';
 
   const state = {
     photos: [],
@@ -26,12 +26,40 @@
     hydrateIcons(document);
     syncThemeIcon();
 
-    const fi = $('#fileInput'), di = $('#folderInput');
+    const fi = $('#fileInput'), di = $('#folderInput'), fo = $('#fileInputOriginal');
+    if (MP.isMobile) {
+      document.documentElement.classList.add('is-mobile');
+      $('#pickFilesLabel').textContent = 'Photo gallery';
+      $('#pickFiles').classList.remove('primary');
+      $('#mobileTip').textContent = MP.isIOS
+        ? 'iPhone: the Photos picker removes location. Use “Upload original”, then Choose File → Files. (In Photos, Share → Save to Files first.) Or in the Photos picker tap Options and turn on Location.'
+        : 'Android: the gallery picker removes location. Use “Upload original”, then pick from Files / Browse → DCIM → Camera.';
+    }
     $('#pickFiles').addEventListener('click', () => fi.click());
+    $('#pickOriginal').addEventListener('click', () => fo.click());
     $('#pickFolder').addEventListener('click', () => di.click());
-    $('#addMore').addEventListener('click', () => fi.click());
-    fi.addEventListener('change', () => { ingest(Array.from(fi.files)); fi.value = ''; });
-    di.addEventListener('change', () => { ingest(Array.from(di.files)); di.value = ''; });
+    $('#addMore').addEventListener('click', () => (MP.isMobile ? fo : fi).click());
+    fi.addEventListener('change', () => { ingest(Array.from(fi.files), MP.isMobile ? 'gallery' : 'original'); fi.value = ''; });
+    fo.addEventListener('change', () => { ingest(Array.from(fo.files), 'original'); fo.value = ''; });
+    di.addEventListener('change', () => { ingest(Array.from(di.files), 'original'); di.value = ''; });
+
+    // Share (Web Share API with files: Android Chrome, iOS Safari, some desktops)
+    if (MP.canShareFiles()) { $('#shareShownBtn').classList.remove('hidden'); $('#mShare').classList.remove('hidden'); }
+    $('#shareShownBtn').addEventListener('click', () => prepareShare(sorted(filtered())));
+    $('#mShare').addEventListener('click', () => { const p = currentModalPhoto(); if (p) prepareShare([p]); });
+    $('#shareGo').addEventListener('click', doShare);
+    $('#shareDownload').addEventListener('click', () => { shareState.files.forEach((f) => MP.download(f, f.name)); $('#shareDlg').close(); });
+    $('#shareCancel').addEventListener('click', () => $('#shareDlg').close());
+
+    // Compare
+    $('#mCompare').addEventListener('click', () => { const p = currentModalPhoto(); if (p) openCompare(p, null); });
+    $('#cmpClose').addEventListener('click', () => $('#cmpDlg').close());
+    $('#cmpA').addEventListener('change', renderCompare);
+    $('#cmpB').addEventListener('change', renderCompare);
+    $('#cmpDiffOnly').addEventListener('change', renderCompare);
+
+    // Replay
+    $('#replayBtn').addEventListener('click', () => (replay.active ? stopReplay() : startReplay()));
 
     const dz = $('#dropZone');
     ['dragenter', 'dragover'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('dragover'); }));
@@ -39,7 +67,7 @@
     document.addEventListener('drop', async (e) => {
       dz.classList.remove('dragover');
       const files = await filesFromDrop(e.dataTransfer);
-      if (files.length) ingest(files);
+      if (files.length) ingest(files, 'original');
     });
     document.addEventListener('paste', (e) => {
       const files = Array.from(e.clipboardData ? e.clipboardData.files : []).map((f, i) => f.name && f.name !== 'image.png' ? f : new File([f], `pasted-${Date.now()}-${i}.${(f.type.split('/')[1] || 'png')}`, { type: f.type }));
@@ -99,7 +127,7 @@
     $$('#mTabs .tab').forEach((t) => t.addEventListener('click', () => { state.modal.tab = t.dataset.mtab; renderModalTab(); }));
     $('#mStrip').addEventListener('click', () => { const p = currentModalPhoto(); if (p) stripOne(p); });
     document.addEventListener('keydown', (e) => {
-      if ($('#modal').classList.contains('hidden') || $('#geoDlg').open) return;
+      if ($('#modal').classList.contains('hidden') || $('#geoDlg').open || $('#cmpDlg').open || $('#shareDlg').open) return;
       if (e.key === 'Escape') closeModal();
       else if (e.key === 'ArrowLeft' && !isTyping(e)) stepModal(-1);
       else if (e.key === 'ArrowRight' && !isTyping(e)) stepModal(1);
@@ -136,8 +164,8 @@
   }
 
   /* ---------------------------------------------------------------- ingest */
-  async function ingest(files) {
-    const imgs = files.filter(MP.isImageFile);
+  async function ingest(files, source) {
+    const imgs = files.filter(MP.isMediaFile);
     const skipped = files.length - imgs.length;
     if (!imgs.length) { MP.toast(skipped ? 'No supported image files found' : 'Nothing to add', 'err'); return; }
     const known = new Set(state.photos.map((p) => `${p.name}|${p.size}|${p.file.lastModified}`));
@@ -147,14 +175,18 @@
     showApp();
     const wasEmpty = state.photos.length === 0;
     progress(0, fresh.length, 'Reading metadata');
-    const recs = await MP.pool(fresh, 4, MP.parseFile, (d, n) => progress(d, n, 'Reading metadata'));
+    const recs = await MP.pool(fresh, 4, (f) => MP.parseFile(f, { source }), (d, n) => progress(d, n, 'Reading metadata'));
     progress(null);
     const ok = recs.filter(Boolean);
+    const replaced = source === 'original' ? replaceStripped(ok) : 0;
     state.photos.push(...ok);
+    if (replaced) setTimeout(() => MP.toast(`Replaced ${replaced} location-stripped cop${replaced !== 1 ? 'ies' : 'y'} with the originals`, 'ok'), 1200);
     recompute();
     const failed = fresh.length - ok.length;
     MP.toast(`Added ${ok.length} photo${ok.length !== 1 ? 's' : ''}${failed ? ` · ${failed} unreadable` : ''}${skipped ? ` · ${skipped} non-image skipped` : ''}`, failed ? 'err' : 'ok');
     renderAll();
+    const stripped = ok.filter((p) => p.likelyStripped).length;
+    if (stripped) setTimeout(() => MP.toast(`${stripped} file${stripped !== 1 ? 's' : ''} lost location in your phone's picker. Tap “Upload originals” above.`, 'err'), 900);
     if (MP.places.autoLookup() && MP.places.missingCells(state.photos).length) runLookup(true);
     if (wasEmpty && state.photos.length === 1) openModal(state.photos[0].id, [state.photos[0].id]);
   }
@@ -227,8 +259,9 @@
 
   /* ---------------------------------------------------------------- render */
   function renderAll() {
-    $('#countPill').textContent = `${state.photos.length} photo${state.photos.length !== 1 ? 's' : ''}`;
+    $('#countPill').textContent = `${state.photos.length} file${state.photos.length !== 1 ? 's' : ''}`;
     renderCamFilter();
+    renderStrippedBanner();
     refreshViews();
   }
   function refreshViews() {
@@ -249,6 +282,7 @@
   }
 
   function switchTab(tab) {
+    if (tab !== 'map') stopReplay();
     state.tab = tab;
     $$('#tabs .tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tab));
     $$('.tabpanel').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + tab));
@@ -318,7 +352,8 @@
 
   function photoCard(p, ids) {
     const top = el('div', { class: 'badges' },
-      el('span', { class: 'dot ' + (p.hasGps ? 'gps' : 'nogps') }, icon('pin'), p.hasGps ? 'GPS' : 'No GPS'),
+      el('span', { class: 'dot ' + (p.hasGps ? 'gps' : 'nogps') }, icon('pin'), p.hasGps ? 'GPS' : p.likelyStripped ? 'GPS removed' : 'No GPS'),
+      p.isVideo ? el('span', { class: 'dot video' }, icon('video'), p.duration ? fmtClock(p.duration) : 'Video') : null,
       p.topSev >= 2 ? el('span', { class: `dot sev-${p.topSev}`, title: p.flags.filter((f) => f.sev !== 'info').map((f) => f.title).join('\n') }, icon('alert'), String(p.flags.filter((f) => f.sev !== 'info').length)) : null
     );
     return el('button', { class: 'card', type: 'button', title: p.name, onclick: () => openModal(p.id, ids) },
@@ -464,6 +499,7 @@
 
   function renderMap() {
     if (state.tab !== 'map') return;
+    stopReplay();
     const m = ensureMap();
     setTimeout(() => m.invalidateSize(), 50);
     mapState.layer.clearLayers();
@@ -656,17 +692,19 @@
     $('#mPrev').disabled = n < 2; $('#mNext').disabled = n < 2;
     $('#mTitle').textContent = p.name;
     const pills = clear($('#mPills'));
-    pills.append(
+    pills.append(...[
       el('span', { class: 'pill brand' }, `${state.modal.idx + 1} / ${n}`),
+      p.isVideo ? el('span', { class: 'pill info' }, 'Video') : null,
       el('span', { class: 'pill ' + (p.hasGps ? 'ok' : 'info') }, p.hasGps ? 'GPS' : 'No GPS'),
       el('span', { class: `pill risk-${p.risk.level}` }, `Privacy risk ${p.risk.score}`),
       p.flags.filter((f) => f.sev !== 'info').length ? el('span', { class: 'pill warn' }, `${p.flags.filter((f) => f.sev !== 'info').length} finding(s)`) : null
-    );
+    ].filter(Boolean));
 
     // Left: preview, map, links
     const left = clear($('#mLeft'));
     const src = p.decodable ? MP.fullUrl(p) : p.thumbUrl;
-    left.appendChild(src ? el('img', { class: 'preview', src, alt: p.name }) : el('div', { class: 'preview empty' }, `${p.realType.toUpperCase()} preview not supported in this browser`));
+    if (p.isVideo && p.decodable) left.appendChild(el('video', { class: 'preview', src, controls: true, playsinline: true, preload: 'metadata', poster: p.thumbUrl || null }));
+    else left.appendChild(src ? el('img', { class: 'preview', src, alt: p.name }) : el('div', { class: 'preview empty' }, `${p.realType.toUpperCase()} preview not supported in this browser`));
     if (!p.decodable && p.thumbUrl) left.appendChild(el('div', { class: 'muted', style: { fontSize: '12px', marginTop: '6px' } }, 'Showing embedded EXIF preview (the browser cannot decode this format).'));
     if (state.modal.map) { state.modal.map.remove(); state.modal.map = null; }
     if (p.hasGps) {
@@ -679,6 +717,8 @@
         el('a', { class: 'btn sm', href: `https://www.google.com/maps?q=${p.lat},${p.lon}`, target: '_blank', rel: 'noopener noreferrer' }, 'Google Maps'),
         el('a', { class: 'btn sm', href: `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`, target: '_blank', rel: 'noopener noreferrer' }, 'OpenStreetMap'),
         el('a', { class: 'btn sm primary', href: MP.places.directions(p).google, target: '_blank', rel: 'noopener noreferrer' }, icon('pin'), 'Directions'),
+        el('a', { class: 'btn sm', href: `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${p.lat},${p.lon}${p.heading !== null ? `&heading=${Math.round(p.heading)}` : ''}`, target: '_blank', rel: 'noopener noreferrer', title: 'Street-level view at this spot (facing the camera direction when known)' }, 'Street View'),
+        el('a', { class: 'btn sm', href: `https://maps.apple.com/?ll=${p.lat},${p.lon}&q=${encodeURIComponent(p.name)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Apple Maps'),
         p.place ? null : el('button', { class: 'btn sm', type: 'button', title: 'Sends these coordinates to OpenStreetMap Nominatim', onclick: () => reverseGeocode(p, addr) }, 'Look up address')));
       if (p.myPlace || p.place) addr.textContent = [p.myPlace ? `★ ${p.myPlace}` : '', p.place ? p.place.full : ''].filter(Boolean).join(' — ');
       left.appendChild(addr);
@@ -696,9 +736,18 @@
         setTimeout(() => m.invalidateSize(), 60);
       });
     }
-    left.appendChild(el('div', { class: p.hasGps ? 'links' : 'geo-callout' },
-      p.hasGps ? null : el('div', null, el('b', null, 'No location in this photo'), el('div', { class: 'muted' }, 'Know where it was taken? Add it and download a geotagged copy.')),
-      el('button', { class: 'btn sm' + (p.hasGps ? '' : ' primary'), type: 'button', onclick: () => openGeoDialog([p]) }, icon('pin'), p.hasGps ? 'Change location' : 'Set location')));
+    if (p.likelyStripped) {
+      left.appendChild(el('div', { class: 'geo-callout stripped' },
+        el('div', null, el('b', null, 'Your phone removed the location'),
+          el('div', { class: 'muted' }, MP.isIOS
+            ? 'The iPhone Photos picker strips GPS. Tap below, then Choose File → Files (save the photo with Share → Save to Files first). Or in the Photos picker tap Options → turn on Location.'
+            : 'The Android photo picker strips GPS. Tap below, then choose Files / Browse → DCIM → Camera and pick the same photo.')),
+        el('button', { class: 'btn sm primary', type: 'button', onclick: () => { closeModal(); $('#fileInputOriginal').click(); } }, icon('upload'), 'Upload original')));
+    }
+    if (!p.isVideo) left.appendChild(el('div', { class: p.hasGps ? 'links' : 'geo-callout' },
+      p.hasGps ? null : el('div', null, el('b', null, p.likelyStripped ? 'Or set it by hand' : 'No location in this photo'), el('div', { class: 'muted' }, 'Know where it was taken? Add it and download a geotagged copy.')),
+      el('button', { class: 'btn sm' + (p.hasGps || p.likelyStripped ? '' : ' primary'), type: 'button', onclick: () => openGeoDialog([p]) }, icon('pin'), p.hasGps ? 'Change location' : 'Set location')));
+    if (p.thumbUrl) left.appendChild(reverseSearchBox(p));
     if (p.embThumb && p.decodable) {
       left.appendChild(el('div', { class: 'sec', style: { marginTop: '14px' } }, el('h4', null, 'Embedded preview vs image'),
         el('div', { class: 'compare' },
@@ -774,7 +823,9 @@
         ]),
         kvSection('File', [
           ['Name', p.name], ['Folder', p.path ? p.path.replace(/[^/]*$/, '') : null], ['Size', MP.fmtBytes(p.size)],
-          ['Format', `${p.realType.toUpperCase()}${p.type ? ` (${p.type})` : ''}`], ['Dimensions', p.width ? `${p.width} × ${p.height} px${p.width * p.height > 0 ? ` · ${(p.width * p.height / 1e6).toFixed(1)} MP` : ''}` : null],
+          ['Format', `${p.realType.toUpperCase()}${p.type ? ` (${p.type})` : ''}`],
+          ['Duration', p.isVideo && p.duration ? fmtClock(p.duration) : null], ['Video codec', p.codec],
+          ['Dimensions', p.width ? `${p.width} × ${p.height} px${p.width * p.height > 0 ? ` · ${(p.width * p.height / 1e6).toFixed(1)} MP` : ''}` : null],
           ['Orientation', F.orient(p.orientation)], ['Color space', F.colorspace(t.ColorSpace)], ['ICC profile', t.ProfileDescription || null],
           ['File modified', p.lastModified ? MP.fmtDate(p.lastModified) : null], ['SHA-256', hashNode]
         ])
@@ -849,6 +900,8 @@
       rows.push(['Sun', `${s.sun.phase} · ${Math.round(s.sun.elevation)}° above horizon`]);
       rows.push(['Sun direction', `${Math.round(s.sun.azimuth)}° ${MP.places.compass(s.sun.azimuth)}`]);
       if (p.heading !== null) rows.push(['Lighting', MP.places.lighting(p.heading, s.sun.azimuth)]);
+      if (p.lightCheck) rows.push(['Light check', el('span', { class: p.lightCheck.mismatch ? 'bad-text' : 'ok-text' },
+        `${p.lightCheck.mismatch ? '⚠ Does not match' : '✓ Consistent'}: camera saw ${p.lightCheck.scene} (EV ${p.lightCheck.ev}), sun was ${Math.round(s.sun.elevation)}° ${s.sun.elevation >= 0 ? 'up' : 'below the horizon'}`)]);
       rows.push(['Time basis', basis]);
     }
     if (p.hasGps && p.heading !== null) {
@@ -994,7 +1047,7 @@
           el('span', { class: 'mono muted' }, isFinite(l.speed) ? `${Math.round(l.speed)} km/h` : '∞'),
           el('span', { class: `pill ${cls}` }, l.mode),
           el('a', { class: 'btn sm', href: PL.routeBetween(l.from, l.to), target: '_blank', rel: 'noopener noreferrer', title: 'Open this route in Google Maps' }, 'Route'),
-          el('button', { class: 'btn sm ghost', type: 'button', onclick: () => openModal(l.from.id, [l.from.id, l.to.id]) }, 'Compare'))));
+          el('button', { class: 'btn sm ghost', type: 'button', onclick: () => openCompare(l.from, l.to) }, 'Compare'))));
     });
     if (legs.length > 150) lg.appendChild(el('div', { class: 'muted' }, `+ ${legs.length - 150} earlier journeys`));
     host.append(roll, lg);
@@ -1016,6 +1069,9 @@
   const geo = { list: [], map: null, marker: null, searchOk: false };
 
   function openGeoDialog(list) {
+    const vids = list.filter((p) => p.isVideo).length;
+    list = list.filter((p) => !p.isVideo);
+    if (vids) MP.toast(`${vids} video${vids !== 1 ? 's' : ''} skipped: writing location into videos is not supported`, 'err');
     if (!list.length) return MP.toast('No photos to tag', 'err');
     geo.list = list;
     const dlg = $('#geoDlg');
@@ -1155,6 +1211,286 @@
     const [blob, ext] = map[kind]();
     if ((kind === 'geojson' || kind === 'kml') && !list.some((p) => p.hasGps)) MP.toast('No GPS photos in this selection; file will be empty', 'err');
     MP.download(blob, `metapeek-${stamp()}.${ext}`);
+  }
+
+
+  /* ---------------------------------------------------- mobile GPS stripping */
+  const fmtClock = (sec) => { sec = Math.round(sec || 0); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = sec % 60; return h ? `${h}:${MP.pad(m)}:${MP.pad(x)}` : `${m}:${MP.pad(x)}`; };
+
+  function renderStrippedBanner() {
+    const n = state.photos.filter((p) => p.likelyStripped).length;
+    const b = clear($('#strippedBanner'));
+    b.classList.toggle('hidden', !n);
+    if (!n) return;
+    b.append(icon('alert'),
+      el('div', { class: 'sb-text' },
+        el('b', null, `${n} photo${n !== 1 ? 's' : ''} lost ${n !== 1 ? 'their' : 'its'} location in your phone's photo picker`),
+        el('div', { class: 'muted' }, MP.isIOS
+          ? 'Tap “Upload originals”, then Choose File → Files. Save photos there first with Share → Save to Files. Or, in the Photos picker, tap Options and turn on Location.'
+          : 'Tap “Upload originals”, then pick the same photos from Files / Browse → DCIM → Camera. The originals replace these copies automatically.')),
+      el('button', { class: 'btn sm primary', type: 'button', onclick: () => $('#fileInputOriginal').click() }, icon('upload'), 'Upload originals'));
+  }
+
+  /** When originals arrive, drop the GPS-stripped picker copies of the same shots (same camera + capture second). */
+  function replaceStripped(fresh) {
+    const gone = [];
+    state.photos = state.photos.filter((old) => {
+      if (!old.likelyStripped || !old.date) return true;
+      const match = fresh.some((n) => !n.likelyStripped && n.date && Math.abs(n.date - old.date) < 1500 && n.camera === old.camera);
+      if (match) { gone.push(old); MP.disposeRecord(old); }
+      return !match;
+    });
+    return gone.length;
+  }
+
+  /* ------------------------------------------------------ reverse image search */
+  const RIS = [
+    { name: 'Google Lens', url: 'https://lens.google.com/' },
+    { name: 'Bing', url: 'https://www.bing.com/visualsearch' },
+    { name: 'Yandex', url: 'https://yandex.com/images/' },
+    { name: 'TinEye', url: 'https://tineye.com/' }
+  ];
+  let risOk = false;
+
+  function reverseSearchBox(p) {
+    return el('div', { class: 'sec ris' },
+      el('h4', null, 'Reverse image search'),
+      el('div', { class: 'muted ris-note' }, 'Find where else this picture appears online. MetaPeek copies a clean version (no metadata) to your clipboard; paste it on the site with Ctrl/⌘+V, or long-press → Paste on a phone.'),
+      el('div', { class: 'links' },
+        RIS.map((r) => el('button', { class: 'btn sm', type: 'button', onclick: () => reverseSearch(p, r) }, icon('lens'), r.name)),
+        MP.canShareFiles() && !p.isVideo ? el('button', { class: 'btn sm', type: 'button', title: 'Share a clean copy to the Google / Lens app', onclick: () => prepareShare([p]) }, icon('share'), 'Share to Lens app') : null));
+  }
+
+  function loadImg(url) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); }
+
+  /** Re-drawn through a canvas, so the copy carries no EXIF/XMP at all. */
+  async function cleanPng(p, max) {
+    max = max || 1600;
+    const src = !p.isVideo && p.decodable ? await createImageBitmap(p.file, { imageOrientation: 'from-image' }) : await loadImg(p.thumbUrl);
+    const scale = Math.min(1, max / Math.max(src.width, src.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(src.width * scale)); c.height = Math.max(1, Math.round(src.height * scale));
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    if (src.close) src.close();
+    return new Promise((r, j) => c.toBlob((b) => (b ? r(b) : j(new Error('encode failed'))), 'image/png'));
+  }
+
+  function reverseSearch(p, r) {
+    if (!risOk && !confirm(`When you paste the picture on ${r.name}, it is uploaded to them (the picture only, no metadata). Continue?`)) return;
+    risOk = true;
+    let started = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {
+        // Pass a Promise so the copy still counts as part of this click.
+        navigator.clipboard.write([new ClipboardItem({ 'image/png': cleanPng(p) })])
+          .then(() => MP.toast(`Clean image copied. Paste it on ${r.name}`, 'ok'))
+          .catch(() => MP.toast(`Could not copy the image. Use “Clean copy”, then upload that file on ${r.name}`, 'err'));
+        started = true;
+      }
+    } catch (e) { started = false; }
+    window.open(r.url, '_blank', 'noopener');
+    if (!started) MP.toast(`Copying images isn't supported here. Use “Clean copy”, then upload that file on ${r.name}`, 'err');
+  }
+
+  /* --------------------------------------------------------- clean & share */
+  const shareState = { files: [] };
+
+  async function prepareShare(list) {
+    const vids = list.filter((p) => p.isVideo).length;
+    list = list.filter((p) => !p.isVideo);
+    if (!list.length) return MP.toast(vids ? 'Videos cannot be cleaned yet' : 'Nothing to share', 'err');
+    if (list.length > 50) { if (!confirm(`Share the first 50 of ${list.length} photos?`)) return; list = list.slice(0, 50); }
+    progress(0, list.length, 'Cleaning');
+    let unverified = 0;
+    const out = await MP.pool(list, 3, async (p) => {
+      const r = await MP.stripRecord(p);
+      if (!r.verified) unverified++;
+      return new File([r.blob], r.name, { type: r.blob.type || 'image/jpeg' });
+    }, (d, n) => progress(d, n, 'Cleaning'));
+    progress(null);
+    const files = out.filter(Boolean);
+    shareState.files = files;
+    if (!files.length) return MP.toast('Could not clean these files', 'err');
+    const failed = list.length - files.length;
+    let canShare = false;
+    try { canShare = !!(navigator.canShare && navigator.canShare({ files })); } catch { canShare = false; }
+    $('#shareNote').textContent = `${files.length} clean file${files.length !== 1 ? 's' : ''} ready. Location, device, dates and other metadata removed` +
+      `${unverified ? ` (${unverified} need a manual check)` : ''}${failed ? ` · ${failed} failed` : ''}${vids ? ` · ${vids} video(s) skipped` : ''}. ` +
+      (canShare ? 'Tap Share to send them to WhatsApp, Messenger, email…' : 'This browser can’t share these files directly; use Download.');
+    $('#shareGo').disabled = !canShare;
+    $('#shareDlg').showModal();
+  }
+
+  async function doShare() {
+    try {
+      await navigator.share({ files: shareState.files }); // a fresh tap, so the share sheet is allowed
+      $('#shareDlg').close();
+      MP.toast('Shared clean copies', 'ok');
+    } catch (e) {
+      if (e && e.name !== 'AbortError') MP.toast(`Sharing failed (${e.message}). Use Download instead.`, 'err');
+    }
+  }
+
+  /* ------------------------------------------------------------ route replay */
+  const replay = { active: false, paused: false, done: false, layer: null, marker: null, line: null, pts: [], i: 0, timer: 0, raf: 0, speed: 1 };
+
+  function replayIcon(p) {
+    const pin = el('div', { class: 'pin replay-pin' }, p.thumbUrl ? el('img', { src: p.thumbUrl, alt: '' }) : null);
+    return L.divIcon({ className: '', html: pin.outerHTML, iconSize: [48, 48], iconAnchor: [24, 48] });
+  }
+
+  function startReplay() {
+    const m = ensureMap();
+    const pts = filtered().filter((p) => p.hasGps && p.date)
+      .map((p) => ({ p, u: MP.places.photoUtc(p) })).filter((x) => x.u).sort((a, b) => a.u.t - b.u.t).map((x) => x.p);
+    if (pts.length < 2) return MP.toast('Need at least 2 dated photos with GPS to replay', 'err');
+    stopReplay();
+    Object.assign(replay, { active: true, paused: false, done: false, pts, i: 0 });
+    replay.layer = L.layerGroup().addTo(m);
+    replay.line = L.polyline([[pts[0].lat, pts[0].lon]], { color: '#e11d48', weight: 4, opacity: 0.9 }).addTo(replay.layer);
+    replay.marker = L.marker([pts[0].lat, pts[0].lon], { icon: replayIcon(pts[0]), zIndexOffset: 1000, interactive: false }).addTo(replay.layer);
+    m.setView([pts[0].lat, pts[0].lon], Math.max(m.getZoom(), 14));
+    setReplayBtn(true);
+    renderReplayBar();
+    scheduleReplay(900);
+  }
+
+  function stopReplay() {
+    if (!replay.active) return;
+    clearTimeout(replay.timer); cancelAnimationFrame(replay.raf);
+    if (replay.layer && mapState.map) mapState.map.removeLayer(replay.layer);
+    Object.assign(replay, { active: false, layer: null, marker: null, line: null });
+    setReplayBtn(false);
+    renderReplayBar();
+  }
+
+  function setReplayBtn(on) {
+    const b = clear($('#replayBtn'));
+    b.append(icon(on ? 'stop' : 'play'), on ? 'Stop replay' : 'Replay route');
+  }
+
+  function scheduleReplay(ms) { clearTimeout(replay.timer); replay.timer = setTimeout(stepReplay, ms / replay.speed); }
+
+  function stepReplay() {
+    if (!replay.active || replay.paused) return;
+    if (replay.i >= replay.pts.length - 1) { replay.done = true; renderReplayBar(); return; }
+    const a = replay.pts[replay.i], b = replay.pts[replay.i + 1], m = mapState.map;
+    const km = MP.haversineKm(a, b);
+    if (!m.getBounds().pad(-0.15).contains([b.lat, b.lon])) m.fitBounds(L.latLngBounds([[a.lat, a.lon], [b.lat, b.lon]]), { padding: [60, 60], maxZoom: 16 });
+    const dur = Math.min(2800, 700 + Math.sqrt(km) * 260) / replay.speed;
+    const done = replay.pts.slice(0, replay.i + 1).map((p) => [p.lat, p.lon]);
+    const t0 = performance.now();
+    const frame = (now) => {
+      if (!replay.active) return;
+      const k = Math.min(1, (now - t0) / dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      const cur = [a.lat + (b.lat - a.lat) * e, a.lon + (b.lon - a.lon) * e];
+      replay.marker.setLatLng(cur);
+      replay.line.setLatLngs([...done, cur]);
+      if (k < 1) { replay.raf = requestAnimationFrame(frame); return; }
+      replay.i++;
+      replay.marker.setIcon(replayIcon(b));
+      renderReplayBar();
+      scheduleReplay(1100);
+    };
+    replay.raf = requestAnimationFrame(frame);
+  }
+
+  function renderReplayBar() {
+    const bar = clear($('#replayBar'));
+    bar.classList.toggle('hidden', !replay.active);
+    if (!replay.active) return;
+    const n = replay.pts.length, p = replay.pts[replay.i], prev = replay.pts[replay.i - 1];
+    let leg = '';
+    if (prev) {
+      const ua = MP.places.photoUtc(prev), ub = MP.places.photoUtc(p);
+      const km = MP.haversineKm(prev, p), h = ua && ub ? (ub.t - ua.t) / 3.6e6 : null;
+      leg = `+${fmtKm(km)}${h !== null ? ` in ${fmtDur(h * 60)}` : ''}${h > 0 && km > 0.05 ? ` · ${Math.round(km / h)} km/h` : ''}`;
+    }
+    const playBtn = replay.done
+      ? el('button', { class: 'btn sm primary', type: 'button', onclick: startReplay }, icon('play'), 'Restart')
+      : el('button', { class: 'btn sm primary', type: 'button', onclick: () => { replay.paused = !replay.paused; renderReplayBar(); if (!replay.paused) scheduleReplay(250); } }, icon(replay.paused ? 'play' : 'pause'), replay.paused ? 'Play' : 'Pause');
+    const speed = el('select', { 'aria-label': 'Replay speed', onchange: (e) => { replay.speed = +e.target.value; } },
+      [0.5, 1, 2, 4].map((v) => el('option', { value: v }, `${v}×`)));
+    speed.value = String(replay.speed);
+    const ids = replay.pts.map((x) => x.id);
+    bar.append(
+      p.thumbUrl ? el('img', { src: p.thumbUrl, alt: '' }) : el('div', { class: 'ph' }),
+      el('div', { class: 'rb-main' },
+        el('div', { class: 'rb-title' }, el('span', { class: 'pill brand' }, `${replay.i + 1} / ${n}`), ' ', p.name),
+        el('div', { class: 'muted' }, [MP.fmtDate(p.date, { dateStyle: 'medium', timeStyle: 'short' }), MP.places.label(p), leg].filter(Boolean).join(' · ')),
+        el('div', { class: 'rb-progress' }, el('div', { style: { width: `${Math.round(((replay.i + 1) / n) * 100)}%` } }))),
+      el('div', { class: 'rb-ctrl' }, playBtn, speed,
+        el('button', { class: 'btn sm', type: 'button', onclick: () => { replay.paused = true; renderReplayBar(); openModal(p.id, ids); } }, 'Open'),
+        el('button', { class: 'btn sm icon ghost', type: 'button', 'aria-label': 'Stop replay', onclick: stopReplay }, icon('x'))));
+  }
+
+  /* ------------------------------------------------------------- compare */
+  function openCompare(a, b) {
+    const all = state.photos;
+    if (all.length < 2) return MP.toast('Add at least two files to compare', 'err');
+    if (!b || b === a) {
+      const ids = state.modal.list.length ? state.modal.list : all.map((p) => p.id);
+      const idx = ids.indexOf(a.id);
+      const nextId = ids[(idx + 1) % ids.length];
+      b = all.find((p) => p.id === nextId && p !== a) || all.find((p) => p !== a);
+    }
+    const fill = (sel, cur) => { clear(sel); all.forEach((p) => sel.appendChild(el('option', { value: p.id }, p.name))); sel.value = cur.id; };
+    fill($('#cmpA'), a); fill($('#cmpB'), b);
+    if (!$('#cmpDlg').open) $('#cmpDlg').showModal();
+    renderCompare();
+  }
+
+  function renderCompare() {
+    const byId = (id) => state.photos.find((p) => p.id === id);
+    const A = byId($('#cmpA').value), B = byId($('#cmpB').value);
+    const diffOnly = $('#cmpDiffOnly').checked;
+    if (!A || !B) return;
+    const sum = clear($('#cmpSummary')), table = clear($('#cmpTable'));
+
+    const facts = [];
+    if (A === B) facts.push(['info', 'Same file selected twice']);
+    else if (A.sha256 && A.sha256 === B.sha256) facts.push(['warn', 'Identical files (same SHA-256), byte for byte']);
+    if (A.hasGps && B.hasGps) facts.push(['info', `${fmtKm(MP.haversineKm(A, B))} apart`]);
+    const ua = MP.places.photoUtc(A), ub = MP.places.photoUtc(B);
+    if (ua && ub) facts.push(['info', `${fmtDur(Math.abs(ub.t - ua.t) / 60000)} apart in time`]);
+    facts.push([A.camera === B.camera ? 'ok' : 'warn', A.camera === B.camera ? 'Same device model' : 'Different devices']);
+    if (A.serial && B.serial) facts.push([A.serial === B.serial ? 'ok' : 'warn', A.serial === B.serial ? 'Same serial number: same physical camera' : 'Different serial numbers']);
+    const side = (p) => el('figure', { class: 'cmp-fig' }, p.thumbUrl ? el('img', { src: p.thumbUrl, alt: '' }) : el('div', { class: 'ph' }, p.realType.toUpperCase()),
+      el('figcaption', null, p.name));
+    sum.append(side(A), el('div', { class: 'cmp-facts' }, facts.map(([c, t]) => el('span', { class: `pill ${c}` }, t))), side(B));
+
+    const exp = (p) => [F.exposure(p.tags.ExposureTime), F.fnum(p.tags.FNumber), p.tags.ISO ? `ISO ${p.tags.ISO}` : null].filter(Boolean).join(' · ') || '—';
+    const key = [
+      ['Taken', (p) => (p.date ? MP.fmtDate(p.date) : '—')], ['Date source', (p) => p.dateSource || '—'],
+      ['Device', (p) => p.camera], ['Lens', (p) => p.lens || '—'], ['Serial', (p) => p.serial || '—'], ['Software', (p) => p.software || '—'], ['Owner', (p) => p.owner || '—'],
+      ['Location', (p) => (p.hasGps ? `${MP.coord(p.lat, 5)}, ${MP.coord(p.lon, 5)}` : p.likelyStripped ? 'Removed by phone picker' : 'None')],
+      ['Place', (p) => (p.hasGps ? MP.places.label(p) : '—')], ['Altitude', (p) => (p.alt !== null ? `${p.alt.toFixed(1)} m` : '—')], ['Facing', (p) => (p.heading !== null ? `${Math.round(p.heading)}°` : '—')],
+      ['Exposure', exp], ['Light check', (p) => (p.lightCheck ? `${p.lightCheck.mismatch ? '⚠ ' : ''}${p.lightCheck.text}` : '—')],
+      ['Dimensions', (p) => (p.width ? `${p.width} × ${p.height}` : '—')], ['Duration', (p) => (p.isVideo && p.duration ? fmtClock(p.duration) : '—')],
+      ['Format', (p) => p.realType.toUpperCase()], ['File size', (p) => MP.fmtBytes(p.size)],
+      ['Privacy risk', (p) => `${p.risk.score} (${p.risk.level})`], ['Findings', (p) => p.flags.filter((f) => f.sev !== 'info').map((f) => f.title).join(', ') || 'None'],
+      ['SHA-256', (p) => (p.sha256 ? p.sha256.slice(0, 16) + '…' : '—')]
+    ];
+    const row = (label, va, vb) => {
+      const diff = va !== vb;
+      if (diffOnly && !diff) return null;
+      return el('div', { class: 'cmp-row' + (diff ? ' diff' : '') }, el('div', { class: 'k' }, label), el('div', { class: 'v' }, va), el('div', { class: 'v' }, vb));
+    };
+    const keyRows = key.map(([l, f]) => row(l, String(f(A)), String(f(B)))).filter(Boolean);
+    table.appendChild(el('h4', null, 'Key facts'));
+    table.append(...(keyRows.length ? keyRows : [el('div', { class: 'muted' }, 'No differences in key facts.')]));
+
+    const keys = [...new Set([...Object.keys(A.tags), ...Object.keys(B.tags)])].sort((x, y) => x.localeCompare(y));
+    const tagRows = [];
+    let nDiff = 0;
+    for (const k of keys) {
+      const va = k in A.tags ? displayVal(A.tags[k]) : '—', vb = k in B.tags ? displayVal(B.tags[k]) : '—';
+      if (va !== vb) nDiff++;
+      const r = row(k, va, vb);
+      if (r) tagRows.push(r);
+    }
+    table.appendChild(el('h4', null, `All metadata tags (${nDiff} of ${keys.length} differ)`));
+    table.append(...(tagRows.length ? tagRows : [el('div', { class: 'muted' }, keys.length ? 'All tags are identical.' : 'No metadata in either file.')]));
   }
 
   /* ------------------------------------------------------------------ theme */

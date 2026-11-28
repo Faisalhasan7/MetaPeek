@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.3.0
+### Fixed
+- **No map / no GPS for photos uploaded from phones.** Android's photo picker and the iPhone Photos picker remove location before the browser gets the file. New **Upload original (keeps location)** button opens the phone's file browser instead, which passes the untouched file. Picker copies are detected, flagged (*Location probably removed by your phone*), explained in a banner, and replaced automatically when the originals are uploaded.
+
+### Added
+- **Video metadata (MP4 / MOV / 3GP):** GPS (iPhone ISO 6709 keys, Android ©xyz, 3GPP loci), device, creation date and timezone, duration, resolution, codec, thumbnail and in-app playback. Reads only the `moov` box, so large videos stay fast.
+- **Route replay** on the Map tab: plays geotagged photos in time order with distance, time and speed for each leg.
+- **Light check:** compares the camera's exposure value (EV) with the sun's position at that time and place; flags photos exposed like daylight when the sun was down.
+- **Reverse image search:** Google Lens, Bing, Yandex, TinEye. A metadata-free copy is placed on the clipboard; on phones, share it to the Lens app.
+- **Clean & share:** strip metadata and send straight to WhatsApp, Messenger, email, etc. (Web Share API), from the photo view or for all shown photos.
+- **Compare two files:** side-by-side key facts and every metadata tag, with differences highlighted.
+- Street View and Apple Maps links in the photo view.
+
+### Fixed (minor)
+- Stray "null" text next to the pills in the photo view.
+
 ## 2.2.0
 ### Added
 - **Places tab:** place names (opt-in, cached), frequent places with your own names (Home, Office…), countries → cities → areas, map of places, and directions to any place.
