@@ -3,7 +3,7 @@
   'use strict';
   const MP = window.MP;
   const { el, icon, clear, $, $$ } = MP;
-  MP.VERSION = '2.3.0';
+  MP.VERSION = '2.4.0';
 
   const state = {
     photos: [],
@@ -12,6 +12,7 @@
     tab: 'photos', mapMode: 'markers', tlGroup: 'day', cones: true,
     modal: { list: [], idx: -1, tab: 'overview', map: null }
   };
+  const cssVar = (n, fb) => { try { return getComputedStyle(document.documentElement).getPropertyValue(n).trim() || fb; } catch (e) { return fb; } };
   const TRIP_COLORS = ['#5b5bf0', '#e11d48', '#059669', '#d97706', '#0891b2', '#9333ea', '#65a30d', '#db2777'];
 
   /* ------------------------------------------------------------------ boot */
@@ -76,7 +77,7 @@
 
     $('#homeBtn').addEventListener('click', () => { if (!state.photos.length) showLanding(); else window.scrollTo({ top: 0, behavior: 'smooth' }); });
     $('#clearBtn').addEventListener('click', resetAll);
-    $('#themeBtn').addEventListener('click', toggleTheme);
+    $$('.js-theme').forEach((b) => b.addEventListener('click', toggleTheme));
     $('#stripAllBtn').addEventListener('click', () => stripSet(filtered(), 'shown'));
 
     // Export menu
@@ -516,7 +517,7 @@
     } else {
       const cluster = L.markerClusterGroup({ disableClusteringAtZoom: 15, showCoverageOnHover: false });
       gps.forEach((p) => {
-        const color = tripOf.has(p.id) ? TRIP_COLORS[tripOf.get(p.id) % TRIP_COLORS.length] : '#64748b';
+        const color = tripOf.has(p.id) ? (tripOf.get(p.id) % TRIP_COLORS.length === 0 ? cssVar('--brand', TRIP_COLORS[0]) : TRIP_COLORS[tripOf.get(p.id) % TRIP_COLORS.length]) : '#64748b';
         const pin = el('div', { class: 'pin', style: { background: color, borderColor: '#fff' } }, p.thumbUrl ? el('img', { src: p.thumbUrl, alt: '' }) : null);
         const mk = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: pin.outerHTML, iconSize: [40, 40], iconAnchor: [20, 40], popupAnchor: [0, -38] }), title: p.name });
         mk.bindPopup(() => el('div', { class: 'popup' },
@@ -1010,7 +1011,7 @@
       const max = Math.max(...clusters.map((c) => c.items.length));
       clusters.forEach((c) => {
         const r = 7 + 18 * Math.sqrt(c.items.length / max);
-        L.circleMarker([c.lat, c.lon], { radius: r, color: c.myName ? '#e11d48' : '#5b5bf0', weight: 2, fillOpacity: 0.35 })
+        L.circleMarker([c.lat, c.lon], { radius: r, color: c.myName ? '#e11d48' : cssVar('--brand', '#5b5bf0'), weight: 2, fillOpacity: 0.35 })
           .bindPopup(() => el('div', { class: 'popup' }, el('b', null, (c.myName ? '★ ' : '') + c.name), el('div', null, `${c.items.length} photos · ${c.days} day(s)`),
             el('a', { class: 'btn sm', href: PL.directions(c).google, target: '_blank', rel: 'noopener noreferrer', style: { marginTop: '6px' } }, 'Directions'), ' ',
             el('button', { class: 'btn sm', type: 'button', onclick: () => openModal(c.items[0].id, c.items.map((p) => p.id)) }, 'Photos')))
@@ -1501,10 +1502,14 @@
     syncThemeIcon();
   }
   function syncThemeIcon() {
-    const b = $('#themeBtn');
-    clear(b).appendChild(icon(document.documentElement.getAttribute('data-theme') === 'dark' ? 'sun' : 'moon'));
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    $$('.js-theme').forEach((b) => { clear(b).appendChild(icon(dark ? 'sun' : 'moon')); b.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode'); });
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', cssVar('--chrome', cssVar('--bg', '#ffffff')));
   }
+  MP.syncThemeIcon = syncThemeIcon;
 
   MP._state = state; // for debugging / tests
+  MP.ingest = (files, source) => ingest(files, source || 'original');
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

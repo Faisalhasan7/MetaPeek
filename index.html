@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-skin="linear">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -13,8 +13,11 @@
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="vendor/leaflet/MarkerCluster.css">
   <link rel="stylesheet" href="vendor/leaflet/MarkerCluster.Default.css">
+  <link rel="stylesheet" href="css/fonts.css">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/skins.css">
   <script src="js/theme.js"></script>
+  <script src="js/skin.js"></script>
 </head>
 <body>
   <div id="progress" class="hidden"><div class="bar"></div></div>
@@ -22,36 +25,72 @@
 
   <!-- ============ LANDING ============ -->
   <section id="landing">
-    <div class="landing-inner">
+    <header class="land-top">
       <div class="brand"><span class="brand-mark" data-icon="image"></span><span>MetaPeek</span></div>
-      <h1>Drop a photo. <span>See what it's hiding.</span></h1>
-      <p class="lead">Reveal GPS, device and timestamp metadata, spot signs of editing, map and timeline whole photo sets, then strip it all before you share. Nothing leaves your browser.</p>
+      <span class="ver">v2.4</span>
+      <div class="grow"></div>
+      <div class="skin-slot"></div>
+      <button class="btn sm icon ghost js-theme" type="button" aria-label="Toggle dark mode"><span data-icon="moon"></span></button>
+    </header>
 
-      <div id="dropZone">
-        <span data-icon="upload" data-cls="big"></span>
-        <div><strong>Drag photos or a whole folder here</strong></div>
-        <div class="drop-actions">
-          <button class="btn primary mobile-only" id="pickOriginal" type="button"><span data-icon="pin"></span>Upload original (keeps location)</button>
-          <button class="btn primary" id="pickFiles" type="button"><span data-icon="image"></span><span id="pickFilesLabel">Select photos</span></button>
-          <button class="btn desktop-only" id="pickFolder" type="button"><span data-icon="folder"></span>Select folder</button>
+    <div class="land-main">
+      <div class="land-copy">
+        <p class="kicker"><span data-icon="shield"></span>Private photo forensics, in your browser</p>
+        <h1>Drop a photo. See what it&rsquo;s hiding.</h1>
+        <p class="lead">GPS, device serials, capture times and editing history travel with every photo you share. MetaPeek reads all of it, scores the risk, maps it, and strips it clean. Nothing leaves this tab.</p>
+
+        <div id="dropZone">
+          <span data-icon="upload" data-cls="big"></span>
+          <div class="dz-title"><strong>Drag photos or a whole folder here</strong><span class="dz-or">or</span></div>
+          <div class="drop-actions">
+            <button class="btn primary mobile-only" id="pickOriginal" type="button"><span data-icon="pin"></span>Upload original (keeps location)</button>
+            <button class="btn primary" id="pickFiles" type="button"><span data-icon="image"></span><span id="pickFilesLabel">Select photos</span></button>
+            <button class="btn desktop-only" id="pickFolder" type="button"><span data-icon="folder"></span>Select folder</button>
+            <button class="btn ghost" id="demoBtn" type="button"><span data-icon="play"></span>Try sample photos</button>
+          </div>
+          <div class="hint">JPEG, PNG, HEIC, WebP, AVIF, TIFF, RAW, MP4 and MOV. Or paste with <kbd>Ctrl</kbd>/<kbd>&#8984;</kbd>+<kbd>V</kbd></div>
+          <div class="hint mobile-only mobile-tip" id="mobileTip"></div>
         </div>
-        <div class="hint">JPEG · PNG · HEIC · WebP · AVIF · TIFF · RAW · MP4 · MOV video — or paste with Ctrl/⌘+V</div>
-        <div class="hint mobile-only mobile-tip" id="mobileTip"></div>
+        <input type="file" id="fileInput" accept="image/*,video/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.arw,.orf,.rw2,.raf,.tif,.tiff,.mp4,.mov,.m4v,.3gp" multiple class="hidden">
+        <!-- No "accept" filter on purpose: on phones this opens the file browser, which hands over the original file with GPS intact. -->
+        <input type="file" id="fileInputOriginal" multiple class="hidden">
+        <input type="file" id="folderInput" webkitdirectory multiple class="hidden">
+        <div class="privacy-note"><span data-icon="shield"></span><span><strong>100% local.</strong> No uploads, no accounts, works offline once loaded.</span></div>
       </div>
-      <input type="file" id="fileInput" accept="image/*,video/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.arw,.orf,.rw2,.raf,.tif,.tiff,.mp4,.mov,.m4v,.3gp" multiple class="hidden">
-      <!-- No "accept" filter on purpose: on phones this opens the file browser, which hands over the original file with GPS intact. -->
-      <input type="file" id="fileInputOriginal" multiple class="hidden">
-      <input type="file" id="folderInput" webkitdirectory multiple class="hidden">
 
-      <div class="features">
-        <div class="feature"><b>Privacy score</b>See exactly what a stranger learns from each file.</div>
-        <div class="feature"><b>One-click clean</b>Lossless metadata removal, single or batch ZIP.</div>
-        <div class="feature"><b>Forensic flags</b>Edits, clock drift, thumbnail mismatches, spoofed types.</div>
-        <div class="feature"><b>Map &amp; timeline</b>Trips, routes, heatmaps, pattern-of-life charts.</div>
-        <div class="feature"><b>Evidence exports</b>SHA-256, JSON, CSV, GeoJSON, KML, case report.</div>
-      </div>
-      <div class="privacy-note"><span data-icon="shield"></span><span><strong>100% private.</strong> Processed locally. Works offline once loaded.</span></div>
+      <figure class="specimen" aria-label="Example: what one phone photo reveals">
+        <div class="spec-photo">
+          <svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <defs><linearGradient id="specSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="sky-a"/><stop offset="1" class="sky-b"/></linearGradient></defs>
+            <rect width="400" height="260" fill="url(#specSky)"/>
+            <circle cx="292" cy="92" r="30" class="spec-sun"/>
+            <path class="hill-3" d="M0 170 C60 140 120 150 180 162 S300 140 400 150 V260 H0Z"/>
+            <path class="hill-2" d="M0 196 C80 172 150 186 220 196 S340 176 400 186 V260 H0Z"/>
+            <path class="hill-1" d="M0 222 C70 206 160 214 240 224 S350 210 400 216 V260 H0Z"/>
+          </svg>
+          <span class="spec-tag"><span data-icon="pin"></span>23.7461&deg; N, 90.3742&deg; E</span>
+        </div>
+        <figcaption class="spec-readout">
+          <div class="spec-head"><span class="spec-file">IMG_20260314_181947.jpg</span><span class="pill bad">High risk &middot; 82</span></div>
+          <dl class="spec-kv">
+            <div class="leak"><dt>Location</dt><dd>Dhanmondi, Dhaka</dd></div>
+            <div class="leak"><dt>Taken</dt><dd>14 Mar 2026, 18:19</dd></div>
+            <div class="leak"><dt>Device</dt><dd>Google Pixel 8 Pro</dd></div>
+            <div class="leak"><dt>Serial no.</dt><dd>3A281FDH20019K</dd></div>
+            <div><dt>Edited</dt><dd>No software trace</dd></div>
+          </dl>
+          <div class="spec-foot"><span>4 of 5 fields point to you</span><span class="spec-meter"><i style="width:82%"></i></span></div>
+        </figcaption>
+      </figure>
     </div>
+
+    <ul class="features">
+      <li class="feature"><span data-icon="shield"></span><b>Privacy score</b>What a stranger learns from each file.</li>
+      <li class="feature"><span data-icon="eraser"></span><b>One-click clean</b>Lossless removal, single file or batch ZIP.</li>
+      <li class="feature"><span data-icon="search"></span><b>Forensic flags</b>Edits, clock drift, thumbnail and type mismatches.</li>
+      <li class="feature"><span data-icon="pin"></span><b>Map and timeline</b>Trips, routes, heatmaps, pattern of life.</li>
+      <li class="feature"><span data-icon="doc"></span><b>Evidence exports</b>SHA-256, JSON, CSV, GeoJSON, KML, case report.</li>
+    </ul>
   </section>
 
   <!-- ============ APP ============ -->
@@ -74,8 +113,9 @@
         </div>
         <button class="btn sm primary" id="stripAllBtn" type="button" title="Download metadata-free copies of the photos currently shown"><span data-icon="eraser"></span><span class="hide-sm">Clean &amp; download</span></button>
         <button class="btn sm hidden" id="shareShownBtn" type="button" title="Clean the photos currently shown and share them (WhatsApp, Messenger…)"><span data-icon="share"></span><span class="hide-sm">Clean &amp; share</span></button>
-        <button class="btn sm icon ghost" id="themeBtn" type="button" title="Toggle dark mode" aria-label="Toggle dark mode"><span data-icon="moon"></span></button>
-        <button class="btn sm ghost" id="clearBtn" type="button">Clear</button>
+        <div class="skin-slot"></div>
+        <button class="btn sm icon ghost js-theme" id="themeBtn" type="button" title="Toggle dark mode" aria-label="Toggle dark mode"><span data-icon="moon"></span></button>
+        <button class="btn sm ghost" id="clearBtn" type="button" title="Clear all photos"><span data-icon="x" data-cls="show-sm"></span><span class="hide-sm">Clear</span></button>
       </div>
     </header>
 
@@ -95,20 +135,22 @@
         <div class="stripped-banner hidden" id="strippedBanner"></div>
         <div class="toolbar" id="filters">
           <div class="field search"><span data-icon="search"></span><input id="q" type="search" placeholder="Search name, camera, software…" aria-label="Search"></div>
-          <button class="chip active" data-f="all" type="button">All</button>
-          <button class="chip" data-f="gps" type="button">With GPS</button>
-          <button class="chip" data-f="nogps" type="button">No GPS</button>
-          <button class="chip" data-f="flagged" type="button">Flagged</button>
-          <button class="chip" data-f="high" type="button">High risk</button>
-          <span class="sep"></span>
-          <div class="field"><select id="camFilter" aria-label="Camera"><option value="">All devices</option></select></div>
-          <div class="field"><label for="dFrom">From</label><input type="date" id="dFrom"></div>
-          <div class="field"><label for="dTo">To</label><input type="date" id="dTo"></div>
-          <div class="field"><select id="sortSel" aria-label="Sort">
-            <option value="date">Date taken</option><option value="name">Name</option><option value="camera">Camera</option>
-            <option value="risk">Privacy risk</option><option value="flags">Findings</option><option value="size">File size</option>
-          </select></div>
-          <button class="btn sm" id="geoShownBtn" type="button" title="Write a location into the photos currently shown"><span data-icon="pin"></span>Set location</button>
+          <div class="tb-scroll">
+            <button class="chip active" data-f="all" type="button">All</button>
+            <button class="chip" data-f="gps" type="button">With GPS</button>
+            <button class="chip" data-f="nogps" type="button">No GPS</button>
+            <button class="chip" data-f="flagged" type="button">Flagged</button>
+            <button class="chip" data-f="high" type="button">High risk</button>
+            <span class="sep"></span>
+            <div class="field"><select id="camFilter" aria-label="Camera"><option value="">All devices</option></select></div>
+            <div class="field"><label for="dFrom">From</label><input type="date" id="dFrom"></div>
+            <div class="field"><label for="dTo">To</label><input type="date" id="dTo"></div>
+            <div class="field"><select id="sortSel" aria-label="Sort">
+              <option value="date">Date taken</option><option value="name">Name</option><option value="camera">Camera</option>
+              <option value="risk">Privacy risk</option><option value="flags">Findings</option><option value="size">File size</option>
+            </select></div>
+            <button class="btn sm" id="geoShownBtn" type="button" title="Write a location into the photos currently shown"><span data-icon="pin"></span>Set location</button>
+          </div>
           <span class="result-count" id="resultCount"></span>
         </div>
         <div class="grid" id="grid"></div>
@@ -236,5 +278,6 @@
   <script src="js/geotag.js"></script>
   <script src="js/places.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/demo.js"></script>
 </body>
 </html>

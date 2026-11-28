@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.0
+### Changed
+- **New design.** Rebuilt landing page (copy beside a live "what one photo reveals" readout), flat accent colours instead of purple gradients, vendored fonts (no external requests, CSP unchanged).
+- Three design directions in one stylesheet (`css/skins.css`), chosen with `data-skin` on `<html>`: `carbon` (IBM Carbon), `linear` (Linear-style), `geist` (Vercel Geist). Light and dark for each.
+- **Phone layout:** bottom tab bar, swipeable stats and filter rows, full-screen photo view, bottom-sheet dialogs, 44 px touch targets, 16 px inputs (no iOS zoom), safe-area padding.
+- Theme toggle on the landing page.
+
+### Added
+- **Try sample photos:** 12 synthetic demo photos (`demo/`) with GPS, devices, serials and editing traces, so the app can be explored without your own files.
+
 ## 2.3.0
 ### Fixed
 - **No map / no GPS for photos uploaded from phones.** Android's photo picker and the iPhone Photos picker remove location before the browser gets the file. New **Upload original (keeps location)** button opens the phone's file browser instead, which passes the untouched file. Picker copies are detected, flagged (*Location probably removed by your phone*), explained in a banner, and replaced automatically when the originals are uploaded.

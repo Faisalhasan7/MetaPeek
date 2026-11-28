@@ -1,4 +1,4 @@
-# 🔍 MetaPeek v2.3
+# 🔍 MetaPeek v2.4
 
 > Drop a photo. See what it's hiding. Then make it hide nothing.
 
